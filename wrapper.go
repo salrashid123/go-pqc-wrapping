@@ -2,24 +2,19 @@ package pqcwrap
 
 import (
 	"bytes"
-	"crypto/mlkem"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/asn1"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"sync/atomic"
 
 	"golang.org/x/crypto/hkdf"
 
 	"context"
 
-	kms "cloud.google.com/go/kms/apiv1"
-	"cloud.google.com/go/kms/apiv1/kmspb"
 	wrapping "github.com/hashicorp/go-kms-wrapping/v2"
 	wrapaead "github.com/hashicorp/go-kms-wrapping/v2/aead"
 	"github.com/salrashid123/go-pqc-wrapping/pqcwrappb"
@@ -37,11 +32,15 @@ const (
 type PQCWrapper struct {
 	currentKeyId *atomic.Value
 	keyName      string
-	publicKey    string
-	privateKey   string
+	provider     KEM
 	debug        bool
-	kmsKey       bool
 	clientData   *structpb.Struct
+}
+
+type KEM interface {
+	Encapsulate() (sharedKey []byte, ciphertext []byte, err error)
+	Decapsulate(kemCipherText []byte) ([]byte, error)
+	OID() (asn1.ObjectIdentifier, error)
 }
 
 var (
@@ -65,10 +64,11 @@ func (s *PQCWrapper) SetConfig(_ context.Context, opt ...wrapping.Option) (*wrap
 		return nil, err
 	}
 
-	s.publicKey = opts.withPublicKey
-	s.privateKey = opts.withPrivateKey
+	if opts.withProvider == nil {
+		return nil, fmt.Errorf("go-pqc-wrapping: Provider must be set")
+	}
+	s.provider = opts.withProvider
 	s.keyName = opts.withKeyName
-	s.kmsKey = opts.withKMSKey
 	s.clientData = opts.withClientData
 	s.debug = opts.withDebug
 
@@ -80,7 +80,6 @@ func (s *PQCWrapper) SetConfig(_ context.Context, opt ...wrapping.Option) (*wrap
 	wrapConfig := new(wrapping.WrapperConfig)
 	wrapConfig.Metadata = make(map[string]string)
 	wrapConfig.Metadata[KeyName] = s.keyName
-	wrapConfig.Metadata[PublicKey] = s.publicKey
 
 	return wrapConfig, nil
 }
@@ -99,44 +98,9 @@ func (s *PQCWrapper) Encrypt(ctx context.Context, plaintext []byte, opt ...wrapp
 		return nil, errors.New("go-pqc-wrapping: plaintext for encryption cannot be nil")
 	}
 
-	if s.publicKey == "" {
-		return nil, fmt.Errorf("go-pqc-wrapping: error public key cannot be nil for encrypting")
-	}
-	// acquire the ML-kem public key in PEM format
-	pubPEMblock, rest := pem.Decode([]byte(s.publicKey))
-	if len(rest) != 0 {
-		return nil, fmt.Errorf("go-pqc-wrapping: error decoding provided as PEM")
-	}
-	var pkix pkixPubKey
-	if rest, err := asn1.Unmarshal(pubPEMblock.Bytes, &pkix); err != nil {
-		return nil, fmt.Errorf("go-pqc-wrapping: error unmarshaling public PEM to asn1: %w", err)
-	} else if len(rest) != 0 {
-		return nil, fmt.Errorf("go-pqc-wrapping: error unmarshaling publicKey PEM; rest not null")
-	}
-
-	var kemCipherText []byte
-	var kemSharedSecret []byte
-
-	// initialize an encapsulation key based on the type
-	// then acquire the kem ciphertext and the sharedkey
-	var keyType pqcwrappb.Secret_KeyType
-	switch pkix.Algorithm.Algorithm.String() {
-	case mlkem768_OID.String():
-		ek, err := mlkem.NewEncapsulationKey768(pkix.PublicKey.Bytes)
-		if err != nil {
-			return nil, fmt.Errorf("go-pqc-wrapping: error creating encapsulation key %v", err)
-		}
-		keyType = pqcwrappb.Secret_ml_kem_768
-		kemSharedSecret, kemCipherText = ek.Encapsulate()
-	case mlkem1024_OID.String():
-		ek, err := mlkem.NewEncapsulationKey1024(pkix.PublicKey.Bytes)
-		if err != nil {
-			return nil, fmt.Errorf("go-pqc-wrapping: error creating encapsulation key %v", err)
-		}
-		keyType = pqcwrappb.Secret_ml_kem_1024
-		kemSharedSecret, kemCipherText = ek.Encapsulate()
-	default:
-		return nil, fmt.Errorf("go-pqc-wrapping: error unsupported algorithm %s", pkix.Algorithm.Algorithm.String())
+	kemSharedSecret, kemCipherText, err := s.provider.Encapsulate()
+	if err != nil {
+		return nil, fmt.Errorf("go-pqc-wrapping: error encapsulating %v", err)
 	}
 
 	// see if global clientData was set
@@ -184,6 +148,22 @@ func (s *PQCWrapper) Encrypt(ctx context.Context, plaintext []byte, opt ...wrapp
 		return nil, fmt.Errorf("go-pqc-wrapping: error encrypting using AESKey %v", err)
 	}
 
+	oid, err := s.provider.OID()
+	if err != nil {
+		return nil, fmt.Errorf("go-pqc-wrapping: error getting oid for key %v", err)
+	}
+
+	var keyType pqcwrappb.Secret_KeyType
+	switch oid.String() {
+	case MLKEM512_OID.String():
+		keyType = pqcwrappb.Secret_ml_kem_512
+	case MLKEM768_OID.String():
+		keyType = pqcwrappb.Secret_ml_kem_768
+	case MLKEM1024_OID.String():
+		keyType = pqcwrappb.Secret_ml_kem_1024
+	default:
+		return nil, fmt.Errorf("go-pqc-wrapping: error unsupported algorithm %s", oid.String())
+	}
 	wrappb := &pqcwrappb.Secret{
 		Name:          s.keyName,
 		Version:       KeyVersion,
@@ -281,71 +261,10 @@ func (s *PQCWrapper) Decrypt(ctx context.Context, in *wrapping.BlobInfo, opt ...
 	}
 
 	// decapsulate the sharedKey from the kemCipherText
-	var sharedKey []byte
-	if s.kmsKey {
-		kmsName := ""
-		if strings.HasPrefix(s.privateKey, "gcpkms://") {
-			kmsName = strings.TrimPrefix(s.privateKey, "gcpkms://")
-		} else {
-			return nil, fmt.Errorf("go-pqc-wrapping: unsupported kms prefix %s", s.privateKey)
-		}
-		ctx := context.Background()
-		client, err := kms.NewKeyManagementClient(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("go-pqc-wrapping: error creating GCP KMS client %v", err)
-		}
-		defer client.Close()
 
-		resp, err := client.Decapsulate(ctx, &kmspb.DecapsulateRequest{
-			Name:       kmsName,
-			Ciphertext: wrappb.KemCipherText,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("go-pqc-wrapping: error decapsulating with KMS %v", err)
-		}
-		sharedKey = resp.SharedSecret
-
-	} else {
-		// extract the private ML-KEM key
-		prPEMblock, rest := pem.Decode([]byte(s.privateKey))
-		if len(rest) != 0 {
-			return nil, fmt.Errorf("go-pqc-wrapping: error getting private PEM: %w", err)
-		}
-
-		var prkix pkixPrivKey
-		if rest, err := asn1.Unmarshal(prPEMblock.Bytes, &prkix); err != nil {
-			return nil, fmt.Errorf("go-pqc-wrapping: failed to unmarshal private key")
-		} else if len(rest) != 0 {
-			return nil, fmt.Errorf("go-pqc-wrapping: failed to decode private key PEM rest")
-		}
-
-		// now create a decapsulationKey based on the declared type
-		//  then acquire the raw (decrypted) sharedKey
-		switch prkix.Algorithm.Algorithm.String() {
-		case mlkem768_OID.String():
-			dk, err := mlkem.NewDecapsulationKey768(prkix.PrivateKey)
-			if err != nil {
-				return nil, fmt.Errorf("go-pqc-wrapping: error reading mlkem private PEM: %w", err)
-			}
-
-			sharedKey, err = dk.Decapsulate(wrappb.KemCipherText)
-			if err != nil {
-				return nil, fmt.Errorf("go-pqc-wrapping: error decapsulating: %w", err)
-			}
-		case mlkem1024_OID.String():
-			dk, err := mlkem.NewDecapsulationKey1024(prkix.PrivateKey)
-			if err != nil {
-				return nil, fmt.Errorf("go-pqc-wrapping: error reading mlkem private PEM: %w", err)
-			}
-
-			sharedKey, err = dk.Decapsulate(wrappb.KemCipherText)
-			if err != nil {
-				return nil, fmt.Errorf("go-pqc-wrapping: error decapsulating: %w", err)
-			}
-		default:
-			return nil, fmt.Errorf("go-pqc-wrapping: error unsupported algorithm %s", prkix.Algorithm.Algorithm.String())
-		}
-
+	sharedKey, err := s.provider.Decapsulate(wrappb.KemCipherText)
+	if err != nil {
+		return nil, fmt.Errorf("go-pqc-wrapping: error decapsulating %v", err)
 	}
 
 	// run a kdf

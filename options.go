@@ -63,10 +63,8 @@ type OptionFunc func(*options) error
 type options struct {
 	*wrapping.Options
 	withKeyName    string
-	withPublicKey  string
-	withPrivateKey string
+	withProvider   KEM
 	withDebug      bool
-	withKMSKey     bool
 	withClientData *structpb.Struct
 }
 
@@ -84,21 +82,11 @@ func WithKeyName(with string) wrapping.Option {
 	}
 }
 
-// WithPublicKey provides a way to chose the user agent
-func WithPublicKey(with string) wrapping.Option {
+// WIthProvider set the provider for the KEM
+func WithProvider(with KEM) wrapping.Option {
 	return func() interface{} {
 		return OptionFunc(func(o *options) error {
-			o.withPublicKey = with
-			return nil
-		})
-	}
-}
-
-// WithPrivateKey provides a way to set the passphrase on the hierarchy (if any)
-func WithPrivateKey(with string) wrapping.Option {
-	return func() interface{} {
-		return OptionFunc(func(o *options) error {
-			o.withPrivateKey = with
+			o.withProvider = with
 			return nil
 		})
 	}
@@ -108,16 +96,6 @@ func WithDebug(with bool) wrapping.Option {
 	return func() interface{} {
 		return OptionFunc(func(o *options) error {
 			o.withDebug = with
-			return nil
-		})
-	}
-}
-
-// WithKMSKey boolean flag to signal if the KMS based key should be used to decrypt
-func WithKMSKey(with bool) wrapping.Option {
-	return func() interface{} {
-		return OptionFunc(func(o *options) error {
-			o.withKMSKey = with
 			return nil
 		})
 	}

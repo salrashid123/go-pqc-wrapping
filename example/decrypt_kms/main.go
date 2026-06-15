@@ -7,8 +7,10 @@ import (
 	"log"
 	"os"
 
+	kms "cloud.google.com/go/kms/apiv1"
 	wrapping "github.com/hashicorp/go-kms-wrapping/v2"
 	pqcwrap "github.com/salrashid123/go-pqc-wrapping"
+	gcpkms "github.com/salrashid123/go-pqc-wrapping/gcpkms"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -24,10 +26,21 @@ func main() {
 
 	ctx := context.Background()
 
+	client, err := kms.NewKeyManagementClient(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "go-pqc-wrapping: error creating GCP KMS client %v", err)
+		os.Exit(1)
+	}
+	defer client.Close()
+	kr := &gcpkms.GCPKEM{
+		KMSURI:    *kmsURI,
+		KMSClient: client,
+	}
+
 	wrapper := pqcwrap.NewWrapper()
-	_, err := wrapper.SetConfig(ctx,
-		pqcwrap.WithPrivateKey(*kmsURI),
-		pqcwrap.WithKMSKey(true))
+	_, err = wrapper.SetConfig(ctx,
+		pqcwrap.WithProvider(kr),
+	)
 	if err != nil {
 		log.Fatal(err)
 	}

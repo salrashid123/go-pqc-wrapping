@@ -9,8 +9,12 @@ import (
 	"net/url"
 	"os"
 
+	kms "cloud.google.com/go/kms/apiv1"
 	wrapping "github.com/hashicorp/go-kms-wrapping/v2"
 	pqcwrap "github.com/salrashid123/go-pqc-wrapping"
+
+	gcpkms "github.com/salrashid123/go-pqc-wrapping/gcpkms"
+	kemp "github.com/salrashid123/go-pqc-wrapping/kem"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -80,8 +84,18 @@ func main() {
 
 	if *mode == "encrypt" {
 
+		var kr pqcwrap.KEM
+		if useKMS {
+			kr = &kemp.MLKEM{
+				PublicKey: keyBytes,
+			}
+		} else {
+			kr = &gcpkms.GCPKEM{
+				PublicKey: keyBytes,
+			}
+		}
 		wrapper := pqcwrap.NewWrapper()
-		_, err = wrapper.SetConfig(ctx, pqcwrap.WithPublicKey(string(keyBytes)), pqcwrap.WithClientData(*clientData), pqcwrap.WithDebug(*debug))
+		_, err = wrapper.SetConfig(ctx, pqcwrap.WithProvider(kr), pqcwrap.WithClientData(*clientData), pqcwrap.WithDebug(*debug))
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error creating wrapper %v\n", err)
 			os.Exit(1)
@@ -119,14 +133,35 @@ func main() {
 	} else {
 
 		wrapper := pqcwrap.NewWrapper()
-		if useKMS {
-			_, err = wrapper.SetConfig(ctx, pqcwrap.WithPrivateKey(*key), pqcwrap.WithKMSKey(true), pqcwrap.WithClientData(*clientData), pqcwrap.WithDebug(*debug))
+
+		if !useKMS {
+			kr := &kemp.MLKEM{
+				PrivateKey: keyBytes,
+			}
+			_, err = wrapper.SetConfig(ctx, pqcwrap.WithProvider(kr), pqcwrap.WithClientData(*clientData), pqcwrap.WithDebug(*debug))
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error creating wrapper %v\n", err)
+				os.Exit(1)
+			}
+
 		} else {
-			_, err = wrapper.SetConfig(ctx, pqcwrap.WithPrivateKey(string(keyBytes)), pqcwrap.WithClientData(*clientData), pqcwrap.WithDebug(*debug))
-		}
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error creating wrapper %v\n", err)
-			os.Exit(1)
+			ctx := context.Background()
+			client, err := kms.NewKeyManagementClient(ctx)
+			if err != nil {
+
+				fmt.Fprintf(os.Stderr, "go-pqc-wrapping: error creating GCP KMS client %v", err)
+				os.Exit(1)
+			}
+			defer client.Close()
+			kr := &gcpkms.GCPKEM{
+				KMSURI:    *key,
+				KMSClient: client,
+			}
+			_, err = wrapper.SetConfig(ctx, pqcwrap.WithProvider(kr), pqcwrap.WithClientData(*clientData), pqcwrap.WithDebug(*debug))
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error creating wrapper %v\n", err)
+				os.Exit(1)
+			}
 		}
 
 		b, err := os.ReadFile(*in)

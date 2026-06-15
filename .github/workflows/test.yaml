@@ -8,6 +8,9 @@ on:
     branches:
       - main
 
+env:
+  CICD_SA_JSON: ${{ secrets.CICD_SA_JSON }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -19,9 +22,15 @@ jobs:
         with:
           go-version-file: 'go.mod'
 
-      - name: Run tests
-        env:
-          CICD_SA_JSON: ${{ secrets.CICD_SA_JSON }}
+      - name: Run tests root
+        run: go test -v .
 
-        run: go test -v
+      - name: Run tests PEM
+        working-directory: kem
+        run: go test -v .
+
+      - name: Run tests GCP
+        working-directory: gcpkms
+        run: go test -v .
+
 

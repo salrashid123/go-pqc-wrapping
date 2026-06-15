@@ -155,10 +155,21 @@ go build  -o go-pqc-wrapping cmd/main.go
 To encrypt, you need to provide the PEM format of the ML-KEM public key:
 
 ```golang
+import (
+	wrapping "github.com/hashicorp/go-kms-wrapping/v2"
+	pqcwrap "github.com/salrashid123/go-pqc-wrapping"
+	kemp "github.com/salrashid123/go-pqc-wrapping/kem"
+)
+
 	pubPEMBytes, err := os.ReadFile(*publicKey)
 
 	wrapper := pqcwrap.NewWrapper()
-	_, err = wrapper.SetConfig(ctx, pqcwrap.WithPublicKey(string(pubPEMBytes)))
+
+	kr := &kemp.MLKEM{
+		PublicKey: pubPEMBytes,
+	}
+	_, err = wrapper.SetConfig(ctx, pqcwrap.WithProvider(kr),
+		pqcwrap.WithKeyName("myname"))
 
 	blobInfo, err := wrapper.Encrypt(ctx, []byte(*dataToEncrypt), wrapping.WithAad([]byte("myaad")))
 
@@ -173,7 +184,11 @@ To decrypt, you need to provide the PEM `bare-seed` format of the public key.
 
 	wrapper := pqcwrap.NewWrapper()
 
-	_, err = wrapper.SetConfig(ctx, pqcwrap.WithPrivateKey(string(privatePEMBytes)))
+	kr := &kemp.MLKEM{
+		PrivateKey: privatePEMBytes,
+	}
+
+	_, err = wrapper.SetConfig(ctx, pqcwrap.WithProvider(kr))
 
 	b, err := os.ReadFile(*encryptedBlob)
 
@@ -250,19 +265,6 @@ go run client_data/decrypt/main.go \
 ```
 
 Note that you can specify the client data either in the overall wrapper config or during each encrypt/decrypt method.  If specified in the encrypt/decrypt methods, it takes priority.
-
-specified in config:
-
-```golang
-	_, err = wrapper.SetConfig(ctx, pqcwrap.WithPublicKey(string(pubPEMBytes)),
-		pqcwrap.WithClientData(*clientData))
-```
-
-in operation:
-
-```golang
-plaintext, err := wrapper.Decrypt(ctx, newBlobInfo, pqcwrap.WithClientData(*expectedClientData))
-```
 
 ### GCP KMS
 

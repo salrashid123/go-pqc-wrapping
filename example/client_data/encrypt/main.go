@@ -14,6 +14,7 @@ import (
 
 	wrapping "github.com/hashicorp/go-kms-wrapping/v2"
 	pqcwrap "github.com/salrashid123/go-pqc-wrapping"
+	kemp "github.com/salrashid123/go-pqc-wrapping/kem"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -59,8 +60,11 @@ func main() {
 	hashBytes := hasher.Sum(nil)
 
 	fmt.Printf("Canonical Hash: %s\n", hex.EncodeToString(hashBytes))
+	kr := &kemp.MLKEM{
+		PublicKey: pubPEMBytes,
+	}
 
-	_, err = wrapper.SetConfig(ctx, pqcwrap.WithPublicKey(string(pubPEMBytes)),
+	_, err = wrapper.SetConfig(ctx, pqcwrap.WithProvider(kr),
 		pqcwrap.WithKeyName("myname"),
 		pqcwrap.WithClientData(*clientData))
 	if err != nil {

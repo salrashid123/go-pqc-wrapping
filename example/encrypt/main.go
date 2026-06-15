@@ -12,6 +12,7 @@ import (
 
 	wrapping "github.com/hashicorp/go-kms-wrapping/v2"
 	pqcwrap "github.com/salrashid123/go-pqc-wrapping"
+	kemp "github.com/salrashid123/go-pqc-wrapping/kem"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -34,8 +35,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+
+	kr := &kemp.MLKEM{
+		PublicKey: pubPEMBytes,
+	}
+
 	wrapper := pqcwrap.NewWrapper()
-	_, err = wrapper.SetConfig(ctx, pqcwrap.WithPublicKey(string(pubPEMBytes)), pqcwrap.WithKeyName("myname"))
+	_, err = wrapper.SetConfig(ctx, pqcwrap.WithProvider(kr), pqcwrap.WithKeyName("myname"))
 	if err != nil {
 		log.Fatal(err)
 	}
