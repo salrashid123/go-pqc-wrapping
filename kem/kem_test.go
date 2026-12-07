@@ -15,7 +15,10 @@ import (
 
 const (
 	bareSeedPublicPEM768  = "../example/certs/pub-ml-kem-768-bare-seed.pem"
-	bareSeedPrivatePEM768 = "../example/certs/bare-seed-768.pem"
+	bareSeedPrivatePEM768 = "../example/certs/priv-ml-kem-768-bare-seed.pem"
+
+	bareSeedPublic2PEM768  = "../example/certs/pub-ml-kem-768-bare-seed_2.pem"
+	bareSeedPrivate2PEM768 = "../example/certs/priv-ml-kem-768-bare-seed_2.pem"
 
 	seedPrivPrivatePEM768 = "../example/certs/seed-only-768.pem"
 )
@@ -32,9 +35,8 @@ func TestEncryptDecrypt768(t *testing.T) {
 
 	keyName := "bar"
 
-	kr := &MLKEM{
-		PublicKey: pubBytes,
-	}
+	kr, err := NewKEM(pubBytes, nil)
+	require.NoError(t, err)
 
 	wrapper := pqcwrap.NewWrapper()
 	_, err = wrapper.SetConfig(ctx, pqcwrap.WithProvider(kr), pqcwrap.WithKeyName(keyName))
@@ -57,9 +59,57 @@ func TestEncryptDecrypt768(t *testing.T) {
 	require.NoError(t, err)
 
 	wrapperD := pqcwrap.NewWrapper()
-	krd := &MLKEM{
-		PrivateKey: privBytes,
-	}
+
+	krd, err := NewKEM(nil, privBytes)
+	require.NoError(t, err)
+
+	_, err = wrapperD.SetConfig(ctx, pqcwrap.WithProvider(krd))
+	require.NoError(t, err)
+
+	plaintext, err := wrapperD.Decrypt(ctx, newBlobInfo)
+	require.NoError(t, err)
+
+	require.Equal(t, keyName, newBlobInfo.KeyInfo.KeyId)
+
+	require.Equal(t, dataToSeal, plaintext)
+}
+
+func TestEncryptDerivedPublicKey768(t *testing.T) {
+
+	ctx := context.Background()
+
+	privBytes, err := os.ReadFile(bareSeedPrivatePEM768)
+	require.NoError(t, err)
+
+	keyName := "bar"
+
+	kr, err := NewKEM(nil, privBytes)
+	require.NoError(t, err)
+
+	wrapper := pqcwrap.NewWrapper()
+	_, err = wrapper.SetConfig(ctx, pqcwrap.WithProvider(kr), pqcwrap.WithKeyName(keyName))
+	require.NoError(t, err)
+
+	dataToSeal := []byte("foo")
+
+	blobInfo, err := wrapper.Encrypt(ctx, dataToSeal)
+	require.NoError(t, err)
+
+	b, err := protojson.Marshal(blobInfo)
+	require.NoError(t, err)
+
+	var prettyJSON bytes.Buffer
+	err = json.Indent(&prettyJSON, b, "", "\t")
+	require.NoError(t, err)
+
+	newBlobInfo := &wrapping.BlobInfo{}
+	err = protojson.Unmarshal(b, newBlobInfo)
+	require.NoError(t, err)
+
+	wrapperD := pqcwrap.NewWrapper()
+
+	krd, err := NewKEM(nil, privBytes)
+	require.NoError(t, err)
 
 	_, err = wrapperD.SetConfig(ctx, pqcwrap.WithProvider(krd))
 	require.NoError(t, err)
@@ -76,16 +126,17 @@ func TestEncryptDecrypt768Fail(t *testing.T) {
 
 	ctx := context.Background()
 
-	pubBytes, err := os.ReadFile(bareSeedPublicPEM768)
+	pubBytes, err := os.ReadFile(bareSeedPublic2PEM768)
 	require.NoError(t, err)
 
-	privBytes, err := os.ReadFile(seedPrivPrivatePEM768)
+	privBytes, err := os.ReadFile(bareSeedPrivatePEM768)
 	require.NoError(t, err)
 
 	keyName := "bar"
-	kr := &MLKEM{
-		PublicKey: pubBytes,
-	}
+
+	kr, err := NewKEM(pubBytes, nil)
+	require.NoError(t, err)
+
 	wrapper := pqcwrap.NewWrapper()
 	_, err = wrapper.SetConfig(ctx, pqcwrap.WithProvider(kr), pqcwrap.WithKeyName(keyName))
 	require.NoError(t, err)
@@ -106,14 +157,54 @@ func TestEncryptDecrypt768Fail(t *testing.T) {
 	err = protojson.Unmarshal(b, newBlobInfo)
 	require.NoError(t, err)
 
-	kd := &MLKEM{
-		PrivateKey: privBytes,
-	}
+	kd, err := NewKEM(nil, privBytes)
+	require.NoError(t, err)
+
 	wrapperD := pqcwrap.NewWrapper()
 	_, err = wrapperD.SetConfig(ctx, pqcwrap.WithProvider(kd))
 	require.NoError(t, err)
 
 	_, err = wrapperD.Decrypt(ctx, newBlobInfo)
+	require.Error(t, err)
+
+}
+
+func TestWrapperPrivateKeyFail(t *testing.T) {
+
+	ctx := context.Background()
+
+	pubBytes, err := os.ReadFile(bareSeedPublicPEM768)
+	require.NoError(t, err)
+
+	privBytes, err := os.ReadFile(seedPrivPrivatePEM768)
+	require.NoError(t, err)
+
+	keyName := "bar"
+
+	kr, err := NewKEM(pubBytes, nil)
+	require.NoError(t, err)
+
+	wrapper := pqcwrap.NewWrapper()
+	_, err = wrapper.SetConfig(ctx, pqcwrap.WithProvider(kr), pqcwrap.WithKeyName(keyName))
+	require.NoError(t, err)
+
+	dataToSeal := []byte("foo")
+
+	blobInfo, err := wrapper.Encrypt(ctx, dataToSeal)
+	require.NoError(t, err)
+
+	b, err := protojson.Marshal(blobInfo)
+	require.NoError(t, err)
+
+	var prettyJSON bytes.Buffer
+	err = json.Indent(&prettyJSON, b, "", "\t")
+	require.NoError(t, err)
+
+	newBlobInfo := &wrapping.BlobInfo{}
+	err = protojson.Unmarshal(b, newBlobInfo)
+	require.NoError(t, err)
+
+	_, err = NewKEM(nil, privBytes)
 	require.Error(t, err)
 
 }
@@ -130,12 +221,11 @@ func TestAAD(t *testing.T) {
 
 	keyName := "bar"
 
-	kr := &MLKEM{
-		PublicKey: pubBytes,
-	}
-	kd := &MLKEM{
-		PrivateKey: privBytes,
-	}
+	kr, err := NewKEM(pubBytes, nil)
+	require.NoError(t, err)
+
+	kd, err := NewKEM(nil, privBytes)
+	require.NoError(t, err)
 
 	tests := []struct {
 		name          string
@@ -195,12 +285,11 @@ func TestClientDataGlobal(t *testing.T) {
 	privBytes, err := os.ReadFile(bareSeedPrivatePEM768)
 	require.NoError(t, err)
 
-	kr := &MLKEM{
-		PublicKey: pubBytes,
-	}
-	kd := &MLKEM{
-		PrivateKey: privBytes,
-	}
+	kr, err := NewKEM(pubBytes, nil)
+	require.NoError(t, err)
+
+	kd, err := NewKEM(nil, privBytes)
+	require.NoError(t, err)
 
 	keyName := "bar"
 
@@ -261,12 +350,12 @@ func TestClientDataLocal(t *testing.T) {
 
 	privBytes, err := os.ReadFile(bareSeedPrivatePEM768)
 	require.NoError(t, err)
-	kr := &MLKEM{
-		PublicKey: pubBytes,
-	}
-	kd := &MLKEM{
-		PrivateKey: privBytes,
-	}
+
+	kr, err := NewKEM(pubBytes, nil)
+	require.NoError(t, err)
+
+	kd, err := NewKEM(nil, privBytes)
+	require.NoError(t, err)
 
 	keyName := "bar"
 
@@ -326,13 +415,12 @@ func TestClientDataMix(t *testing.T) {
 
 	privBytes, err := os.ReadFile(bareSeedPrivatePEM768)
 	require.NoError(t, err)
-	kr := &MLKEM{
-		PublicKey: pubBytes,
-	}
-	kd := &MLKEM{
-		PrivateKey: privBytes,
-	}
 
+	kr, err := NewKEM(pubBytes, nil)
+	require.NoError(t, err)
+
+	kd, err := NewKEM(nil, privBytes)
+	require.NoError(t, err)
 	keyName := "bar"
 
 	tests := []struct {

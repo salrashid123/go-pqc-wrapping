@@ -1,0 +1,21 @@
+name: Go Test for BaseKEM
+
+on:
+  push:
+    paths:
+      - './kem'      
+
+jobs:
+  test-base:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Run tests PEM
+        working-directory: kem
+        run: go test -v .

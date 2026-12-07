@@ -9,6 +9,7 @@ release:
   extra_files:
 builds:
   - id: go-pqc-wrapping
+    # dir: ./cmd
     main: ./cmd
     goos:
       - linux

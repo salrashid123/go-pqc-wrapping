@@ -36,8 +36,9 @@ func main() {
 		log.Fatal(err)
 	}
 
-	kr := &kemp.MLKEM{
-		PublicKey: pubPEMBytes,
+	kr, err := kemp.NewKEM(pubPEMBytes, nil)
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	wrapper := pqcwrap.NewWrapper()

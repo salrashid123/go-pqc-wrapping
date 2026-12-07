@@ -40,7 +40,9 @@ type PQCWrapper struct {
 type KEM interface {
 	Encapsulate() (sharedKey []byte, ciphertext []byte, err error)
 	Decapsulate(kemCipherText []byte) ([]byte, error)
-	OID() (asn1.ObjectIdentifier, error)
+	GetOID() asn1.ObjectIdentifier
+	GetSubjectPublicKeyInfo() *SubjectPublicKeyInfo
+	GetPrivateKeyInfo() (*PrivateKeyInfo, error)
 }
 
 var (
@@ -148,13 +150,10 @@ func (s *PQCWrapper) Encrypt(ctx context.Context, plaintext []byte, opt ...wrapp
 		return nil, fmt.Errorf("go-pqc-wrapping: error encrypting using AESKey %v", err)
 	}
 
-	oid, err := s.provider.OID()
-	if err != nil {
-		return nil, fmt.Errorf("go-pqc-wrapping: error getting oid for key %v", err)
-	}
+	spi := s.provider.GetSubjectPublicKeyInfo()
 
 	var keyType pqcwrappb.Secret_KeyType
-	switch oid.String() {
+	switch spi.Algorithm.Algorithm.String() {
 	case MLKEM512_OID.String():
 		keyType = pqcwrappb.Secret_ml_kem_512
 	case MLKEM768_OID.String():
@@ -162,7 +161,7 @@ func (s *PQCWrapper) Encrypt(ctx context.Context, plaintext []byte, opt ...wrapp
 	case MLKEM1024_OID.String():
 		keyType = pqcwrappb.Secret_ml_kem_1024
 	default:
-		return nil, fmt.Errorf("go-pqc-wrapping: error unsupported algorithm %s", oid.String())
+		return nil, fmt.Errorf("go-pqc-wrapping: error unsupported algorithm %s", spi.Algorithm.Algorithm.String())
 	}
 	wrappb := &pqcwrappb.Secret{
 		Name:          s.keyName,
@@ -170,7 +169,6 @@ func (s *PQCWrapper) Encrypt(ctx context.Context, plaintext []byte, opt ...wrapp
 		Type:          keyType,
 		KemCipherText: kemCipherText,
 		KdfSalt:       salt,
-		// PublicKey:     []byte(s.publicKey),  // todo, add flag to optionally include the public key
 	}
 
 	// get the bytes of the proto

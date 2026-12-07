@@ -6,9 +6,12 @@ This is basically hybrid encryption where an `ML-KEM` keypair's public key is us
 
 It uses the standard `go1.24.0+` [crypto/mlkem](https://pkg.go.dev/crypto/mlkem@go1.24.0) library formatted for compliance with Hashicorp [go-kms-wrapping](https://github.com/hashicorp/go-kms-wrapping) library set
 
-This library also supports Google Cloud KMS's support for `ML-KEM`
+This library also supports various cloud provider's KMSs where the private key is on the KMS
 
->> NOTE: this library is note supported by Google and is experimental/unreviewed (caveat emptor)
+* Google Cloud KMS
+* AWS KMS
+
+>> NOTE: this library is note supported by Google
 
 Also see:
 
@@ -32,6 +35,7 @@ Please note later on the keyFormat would adopt [rfc9629](https://datatracker.iet
   - [Client Data](#client-data)
   - [Versions](#versions)
 * [GCP KMS](#gcp-kms)
+* [AWS KMS](#aws-kms)
 * [Build](#build)
 * [Openssl key formats](#openssl-key-formats)
 * [References](#references)
@@ -144,11 +148,123 @@ go build  -o go-pqc-wrapping cmd/main.go
 
 ## decrypt
 ./go-pqc-wrapping  --mode=decrypt --aad=myaad \
- --key=file://`pwd`/example/certs/bare-seed-768.pem \
+ --key=file://`pwd`/example/certs/priv-ml-kem-768-bare-seed.pem \
  --in=/tmp/encrypted.json --out=/tmp/decrypted.txt --debug
 ```
 
 ### Library
+
+Each implementation (KMS or files), fulfills the following interfaces
+
+#### Key Formats
+
+The base interface allows for encapsulation/decapsulation, getting the keys' OID and the `RFC5208` key bytes
+
+```golang
+type KEM interface {
+	Encapsulate() (sharedKey []byte, ciphertext []byte, err error)
+	Decapsulate(kemCipherText []byte) ([]byte, error)
+	GetOID() asn1.ObjectIdentifier
+	GetSubjectPublicKeyInfo() *SubjectPublicKeyInfo
+	GetPrivateKeyInfo() (*PrivateKeyInfo, error)
+}
+```
+
+Note the `SubjectPublicKeyInfo`, `PrivateKeyInfo` is defined as basically the ASN.1 format:
+
+where the `subjectPublicKey` and `PrivateKey` defines the MLKEM keys alone
+
+```asn1
+SubjectPublicKeyInfo ::= SEQUENCE {
+    algorithm         AlgorithmIdentifier,
+    subjectPublicKey  BIT STRING 
+}
+
+AlgorithmIdentifier ::= SEQUENCE {
+    algorithm         OBJECT IDENTIFIER,
+    parameters        ANY DEFINED BY algorithm OPTIONAL
+}
+
+PrivateKeyInfo ::= SEQUENCE {
+  version                   Version,
+  privateKeyAlgorithm       PrivateKeyAlgorithmIdentifier,
+  privateKey                PrivateKey,
+  attributes                [0] IMPLICIT Attributes OPTIONAL
+}
+
+Version ::= INTEGER
+PrivateKeyAlgorithmIdentifier ::= AlgorithmIdentifier
+PrivateKey ::= OCTET STRING
+Attributes ::= SET OF Attribute
+```
+
+Note, this library also comes with built in conversion utilites
+
+- `GetEncapsulationKeyFromSubjectPublicKeyInfoPEM`:  converts a PEM bytes of `SubjectPublicKeyInfo` struct to the raw encapsulation key bytes
+
+```golang
+func GetEncapsulationKeyFromSubjectPublicKeyInfoPEM(in []byte) ([]byte, asn1.ObjectIdentifier, error)
+```
+
+- `GetDecapsulationKeyFromPrivateKeyInfoPEM`:  converts a PEM bytes of `PrivateKeyInfo` struct to a decapsulation key bytes
+
+```golang
+func GetDecapsulationKeyFromPrivateKeyInfoPEM(in []byte) ([]byte, asn1.ObjectIdentifier, error)
+```
+
+- `GetSubjectPublicKeyInfoPEMFromEncapsulationKey`:  converts encapsulation key bytes to  `SubjectPublicKeyInfo`  PEM bytes
+
+```golang
+func GetSubjectPublicKeyInfoPEMFromEncapsulationKey(in []byte, keyoid asn1.ObjectIdentifier) ([]byte, error)
+```
+
+- `GetPrivateKeyInfoPEMFromDecapsulationKey`:  converts a decapsulation key into `PrivateKeyInfo` PEM bytes
+
+```golang
+func GetPrivateKeyInfoPEMFromDecapsulationKey(in []byte, keyoid asn1.ObjectIdentifier) ([]byte, error)
+```
+
+
+#### Constructors
+
+The various modules have constructors constructors
+
+so for the modules
+
+- `github.com/salrashid123/go-pqc-wrapping/kem`
+
+with constructor
+
+```golang
+func NewKEM(publicKey []byte, privateKey []byte) (*MLKEM, error)
+```
+
+* `publicKey`:  the PEM public key (for encapsulation)
+* `privateKey`: the PEM private key (for decapsulation)
+
+- `github.com/salrashid123/go-pqc-wrapping/gcpkms`
+
+with constructor
+
+```golang
+func NewKEM(publicKey []byte, kmsURI string, kmsClient *cloudkms.KeyManagementClient) (*GCPKEM, error)
+```
+
+* `publicKey`:  the PEM public key (for encapsulation)
+* `kmsURI`: the fully qulaified KMS uri as `gcpkms://<gcp_kms_uri>` (for decapsulation)
+* `kmsClient`: the fully qulaified KMS client (for decapsulation)
+
+- `github.com/salrashid123/go-pqc-wrapping/awskms`
+
+with constructor
+
+```golang
+func NewKEM(publicKey []byte, kmsURI string, kmsClient *kms.Client) (*AWSKEM, error)
+```
+
+* `publicKey`:  the PEM public key (for encapsulation)
+* `kmsURI`: the fully qulaified KMS uri as `awskms://<aws_arn>` (for decapsulation)
+* `kmsClient`: the fully qulaified KMS client (for decapsulation)
 
 #### Encrypt
 
@@ -165,9 +281,8 @@ import (
 
 	wrapper := pqcwrap.NewWrapper()
 
-	kr := &kemp.MLKEM{
-		PublicKey: pubPEMBytes,
-	}
+	kr, err:= kemp.NewKEM(pubPEMBytes, nil)
+
 	_, err = wrapper.SetConfig(ctx, pqcwrap.WithProvider(kr),
 		pqcwrap.WithKeyName("myname"))
 
@@ -184,9 +299,7 @@ To decrypt, you need to provide the PEM `bare-seed` format of the public key.
 
 	wrapper := pqcwrap.NewWrapper()
 
-	kr := &kemp.MLKEM{
-		PrivateKey: privatePEMBytes,
-	}
+	kr, err:= kemp.NewKEM(nil, privatePEMBytes)
 
 	_, err = wrapper.SetConfig(ctx, pqcwrap.WithProvider(kr))
 
@@ -210,7 +323,7 @@ cd example
 go run encrypt/main.go --publicKey=certs/pub-ml-kem-768-bare-seed.pem
 
 # Decrypt
-go run decrypt/main.go --privateKey="certs/bare-seed-768.pem"
+go run decrypt/main.go --privateKey="certs/priv-ml-kem-768-bare-seed.pem"
 ```
 
 #### Client Data
@@ -248,6 +361,7 @@ then you can encrypt/decrypt as:
  --in=/tmp/encrypted.json --out=/tmp/decrypted.txt --debug
 ```
 
+
 as library, see `example/client_data`.   The examples below encodes the hash of the client_data as the AAD itself
 
 ```bash
@@ -270,9 +384,7 @@ Note that you can specify the client data either in the overall wrapper config o
 
 This library also support encapsulation using [GCP KMS MLKEM](https://docs.cloud.google.com/kms/docs/key-encapsulation-mechanisms) (yes, i'm aware [go-kms-wrapping](https://github.com/hashicorp/go-kms-wrapping) supports KMS but it doesn't yet support ML-KEM)
 
-
 To use this mode, first create a kms key
-
 
 ```bash
 gcloud kms keyrings create kem_kr --location=global
@@ -308,15 +420,15 @@ $ { echo -n "MIIEsjALBglghkgBZQMEBAIDggShAA==" | base64 -d ; cat /tmp/kem_pub.ni
 
 $ cd example/
 $ { echo -n "MIIEsjALBglghkgBZQMEBAIDggShAA==" | base64 -d ; cat /tmp/kem_pub.nist; } \
-   | openssl pkey -inform DER -pubin -pubout -out certs/pub-ml-kem-768-kms.pem
+   | openssl pkey -inform DER -pubin -pubout -out certs/pub-ml-kem-768-public-gcpkms.pem
 ```
 
-then with cli
+##### GCP CLI
 
 ```bash
 ## Encrypt
 ./go-pqc-wrapping --mode=encrypt \
- --key=file://`pwd`/example/certs/pub-ml-kem-768-kms.pem \
+ --key=file://`pwd`/example/certs/pub-ml-kem-768-public-gcpkms.pem \
  --dataToEncrypt="bar" --keyName=mykey --out=/tmp/encrypted.json --debug
 
 ## decrypt
@@ -325,17 +437,91 @@ then with cli
  --in=/tmp/encrypted.json --out=/tmp/decrypted.txt --debug
 ```
 
-as library:
+note, you can also encrypt with a kms URI refernece.
+what the following will do is first use the the KMS API to acquire the public key and then use that to encapsulate the data
+
+```bash
+./go-pqc-wrapping  --mode=encrypt  --key="gcpkms://projects/core-eso/locations/global/keyRings/kem_kr/cryptoKeys/kem_key_1/cryptoKeyVersions/1" \
+     --dataToEncrypt="bar" --keyName=mykey  --out=/tmp/encrypted.json
+```
+
+##### GCP Library
 
 ```bash
 cd example
 ## Encrypt
-go run encrypt/main.go --publicKey=certs/pub-ml-kem-768-kms.pem
+go run encrypt/main.go --publicKey=certs/pub-ml-kem-768-public-gcpkms.pem
 
 # Decrypt
 export PROJECT_ID=`gcloud config get-value core/project`
 go run decrypt_kms/main.go \
    --kmsURI="gcpkms://projects/$PROJECT_ID/locations/global/keyRings/kem_kr/cryptoKeys/kem_key_1/cryptoKeyVersions/1"
+```
+
+### AWS KMS
+
+This library also support encapsulation using [AWS KMS MLKEM](https://docs.aws.amazon.com/kms/latest/developerguide/pqkeys.html) 
+
+To use this mode, first create a kms key and specify the `--kmsURI` as the _fully qualified arn_
+
+for example, if the key is described as 
+
+```bash
+export AWS_ACCESS_KEY_ID=AKIAU-redacted
+export AWS_SECRET_ACCESS_KEY=TJ-Doredacted
+export AWS_REGION="us-east-2"
+
+$ aws kms describe-key --region=us-east-2 --key-id="44bf6a95-1106-42bc-b6d8-fe1fc724c3f7" 
+{
+    "KeyMetadata": {
+        "AWSAccountId": "2917388redacted",
+        "KeyId": "44bf6a95-1106-42bc-b6d8-fe1fc724c3f7",
+        "Arn": "arn:aws:kms:us-east-2:291738redacted:key/44bf6a95-1106-42bc-b6d8-fe1fc724c3f7",
+        "CreationDate": "2026-12-03T16:14:19.401000-05:00",
+        "Enabled": true,
+        "Description": "",
+        "KeyUsage": "ENCAPSULATE_DECAPSULATE",
+        "KeyState": "Enabled",
+        "Origin": "AWS_KMS",
+        "KeyManager": "CUSTOMER",
+        "CustomerMasterKeySpec": "ML_KEM_768"
+    }
+}
+
+### to acquire the public PEM formatted key:
+# aws kms get-public-key --region=us-east-2 --key-id="44bf6a95-1106-42bc-b6d8-fe1fc724c3f7"  --output text --query PublicKey > /tmp/PublicKey.b64
+# openssl enc -d -base64 -A -in /tmp/PublicKey.b64 -out /tmp/PublicKey.der
+# openssl pkey -inform DER -pubin -in /tmp/PublicKey.der -outform PEM -out certs/pub-mlkem-768-public-awskms.pem
+```
+
+the ARN is `"arn:aws:kms:us-east-2:291738886548:key/44bf6a95-1106-42bc-b6d8-fe1fc724c3f7" `
+
+##### AWS CLI
+
+```bash
+## Encrypt
+./go-pqc-wrapping --mode=encrypt \
+ --key=file://`pwd`/example/certs/pub-ml-kem-768-public-awskms.pem \
+ --dataToEncrypt="bar" --keyName=mykey --out=/tmp/encrypted.json --debug
+
+## decrypt
+./go-pqc-wrapping  --mode=decrypt \
+ --key="awskms://arn:aws:kms:us-east-2:291738886548:key/44bf6a95-1106-42bc-b6d8-fe1fc724c3f7" \
+ --in=/tmp/encrypted.json --out=/tmp/decrypted.txt --debug
+```
+
+##### AWS Library
+
+as library:
+
+```bash
+cd example
+## Encrypt
+go run encrypt/main.go --publicKey=certs/pub-ml-kem-768-public-awskms.pem
+
+# Decrypt
+go run decrypt_awskms/main.go \
+   --kmsURI="awskms://arn:aws:kms:us-east-2:291738886548:key/44bf6a95-1106-42bc-b6d8-fe1fc724c3f7"
 ```
 
 ### Wrapped Key format

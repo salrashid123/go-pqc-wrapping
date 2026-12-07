@@ -6,12 +6,16 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"net/url"
 	"os"
+	"strings"
 
 	kms "cloud.google.com/go/kms/apiv1"
 	wrapping "github.com/hashicorp/go-kms-wrapping/v2"
 	pqcwrap "github.com/salrashid123/go-pqc-wrapping"
+
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	awskmsclient "github.com/aws/aws-sdk-go-v2/service/kms"
+	awskms "github.com/salrashid123/go-pqc-wrapping/awskms"
 
 	gcpkms "github.com/salrashid123/go-pqc-wrapping/gcpkms"
 	kemp "github.com/salrashid123/go-pqc-wrapping/kem"
@@ -55,43 +59,90 @@ func main() {
 		os.Exit(1)
 	}
 
-	u, err := url.Parse(*key)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error parsing URL; must be one of file:// or gcpkms:// : %v\n", err)
+	var scheme string
+	var uri string
+	kmsURI := *key
+	if strings.HasPrefix(kmsURI, "file://") || strings.HasPrefix(kmsURI, "gcpkms://") || strings.HasPrefix(kmsURI, "awskms://") {
+		s := strings.Split(kmsURI, "://")
+		scheme = s[0]
+		uri = s[1]
+	} else {
+		fmt.Fprintf(os.Stderr, "error parsing URL; must be one of file:// or gcpkms:// : %v\n", *key)
 		flag.PrintDefaults()
 		os.Exit(1)
 	}
 
 	var keyBytes []byte
-
+	var err error
 	useKMS := false
-	switch u.Scheme {
+	switch scheme {
 	case "file":
-		keyBytes, err = os.ReadFile(u.Path)
+		keyBytes, err = os.ReadFile(uri)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error: reading key file %v  \n", err)
 			flag.PrintDefaults()
 			os.Exit(1)
 		}
-	case "gcpkms":
+	case "gcpkms", "awskms":
 		useKMS = true
 		// todo parse and validate the kms uri://
 	default:
-		fmt.Fprintf(os.Stderr, "error parsing URL; must be one of file:// or gcpkms:// : %v\n", err)
+		fmt.Fprintf(os.Stderr, "error parsing URL; must be one of file:// or gcpkms:// or awskms:// : got %s\n", scheme)
 		flag.PrintDefaults()
 		os.Exit(1)
 	}
 
 	if *mode == "encrypt" {
-
 		var kr pqcwrap.KEM
-		if useKMS {
-			kr = &kemp.MLKEM{
-				PublicKey: keyBytes,
+		if !useKMS {
+			kr, err = kemp.NewKEM(keyBytes, nil)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "error: reading KEM wrapper %v  \n", err)
+				flag.PrintDefaults()
+				os.Exit(1)
 			}
 		} else {
-			kr = &gcpkms.GCPKEM{
-				PublicKey: keyBytes,
+			switch scheme {
+			case "gcpkms":
+				// if the keyfilebytes wasn't specified, we need to get the public key via kms apis
+				if keyBytes == nil {
+					client, err := kms.NewKeyManagementClient(ctx)
+					if err != nil {
+						fmt.Fprintf(os.Stderr, "go-pqc-wrapping: error creating GCP KMS client %v", err)
+						os.Exit(1)
+					}
+					defer client.Close()
+					kr, err = gcpkms.NewKEM(nil, *key, client)
+					if err != nil {
+						fmt.Fprintf(os.Stderr, "error: reading KEM KMS  wrapper %v  \n", err)
+						flag.PrintDefaults()
+						os.Exit(1)
+					}
+				}
+			case "awskms://":
+				if keyBytes == nil {
+					cfg, err := awsconfig.LoadDefaultConfig(context.TODO())
+					if err != nil {
+						fmt.Fprintf(os.Stderr, "go-pqc-wrapping: error creating AWS KMS config %v", err)
+						os.Exit(1)
+					}
+
+					client := awskmsclient.NewFromConfig(cfg)
+
+					if err != nil {
+						fmt.Fprintf(os.Stderr, "go-pqc-wrapping: error creating AWS KMS client %v", err)
+						os.Exit(1)
+					}
+
+					kr, err = awskms.NewKEM(nil, *key, client)
+					if err != nil {
+						fmt.Fprintf(os.Stderr, "go-pqc-wrapping: error creating AWS KEM %v", err)
+						os.Exit(1)
+					}
+				}
+			default:
+				fmt.Fprintf(os.Stderr, "go-pqc-wrapping: unkonwn kms scheme %s", scheme)
+				os.Exit(1)
 			}
 		}
 		wrapper := pqcwrap.NewWrapper()
@@ -135,8 +186,11 @@ func main() {
 		wrapper := pqcwrap.NewWrapper()
 
 		if !useKMS {
-			kr := &kemp.MLKEM{
-				PrivateKey: keyBytes,
+			kr, err := kemp.NewKEM(nil, keyBytes)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "error: reading KEM wrapper %v  \n", err)
+				flag.PrintDefaults()
+				os.Exit(1)
 			}
 			_, err = wrapper.SetConfig(ctx, pqcwrap.WithProvider(kr), pqcwrap.WithClientData(*clientData), pqcwrap.WithDebug(*debug))
 			if err != nil {
@@ -145,23 +199,53 @@ func main() {
 			}
 
 		} else {
-			ctx := context.Background()
-			client, err := kms.NewKeyManagementClient(ctx)
-			if err != nil {
+			var kr pqcwrap.KEM
+			switch scheme {
+			case "gcpkms":
+				if keyBytes == nil {
+					client, err := kms.NewKeyManagementClient(ctx)
+					if err != nil {
+						fmt.Fprintf(os.Stderr, "go-pqc-wrapping: error creating GCP KMS client %v", err)
+						os.Exit(1)
+					}
+					defer client.Close()
+					kr, err = gcpkms.NewKEM(nil, *key, client)
+					if err != nil {
+						fmt.Fprintf(os.Stderr, "error: reading GCP KEM wrapper %v  \n", err)
+						flag.PrintDefaults()
+						os.Exit(1)
+					}
+				}
+			case "awskms":
+				if keyBytes == nil {
+					cfg, err := awsconfig.LoadDefaultConfig(context.TODO())
+					if err != nil {
+						fmt.Fprintf(os.Stderr, "go-pqc-wrapping: error creating AWS KMS client %v", err)
+						os.Exit(1)
+					}
+					client := awskmsclient.NewFromConfig(cfg)
+					if err != nil {
+						fmt.Fprintf(os.Stderr, "go-pqc-wrapping: error creating GCP KMS client %v", err)
+						os.Exit(1)
+					}
+					kr, err = awskms.NewKEM(nil, *key, client)
 
-				fmt.Fprintf(os.Stderr, "go-pqc-wrapping: error creating GCP KMS client %v", err)
+					if err != nil {
+						fmt.Fprintf(os.Stderr, "error: reading KEM AWS wrapper %v  \n", err)
+						flag.PrintDefaults()
+						os.Exit(1)
+					}
+				}
+			default:
+				fmt.Fprintf(os.Stderr, "go-pqc-wrapping: unkonwn kms scheme %s", scheme)
 				os.Exit(1)
-			}
-			defer client.Close()
-			kr := &gcpkms.GCPKEM{
-				KMSURI:    *key,
-				KMSClient: client,
 			}
 			_, err = wrapper.SetConfig(ctx, pqcwrap.WithProvider(kr), pqcwrap.WithClientData(*clientData), pqcwrap.WithDebug(*debug))
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error creating wrapper %v\n", err)
 				os.Exit(1)
 			}
+
 		}
 
 		b, err := os.ReadFile(*in)

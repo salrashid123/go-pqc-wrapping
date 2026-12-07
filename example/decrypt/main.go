@@ -31,8 +31,9 @@ func main() {
 	}
 	wrapper := pqcwrap.NewWrapper()
 
-	kr := &kemp.MLKEM{
-		PrivateKey: privatePEMBytes,
+	kr, err := kemp.NewKEM(nil, privatePEMBytes)
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	_, err = wrapper.SetConfig(ctx, pqcwrap.WithProvider(kr))

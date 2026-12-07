@@ -2,41 +2,22 @@ package main
 
 import (
 	"crypto/mlkem"
-	"crypto/x509/pkix"
-	"encoding/asn1"
 	"encoding/base64"
-	"encoding/pem"
 	"flag"
 	"fmt"
 	"os"
+
+	pqcwrap "github.com/salrashid123/go-pqc-wrapping"
 )
 
 const ()
 
 var (
 	publicKey  = flag.String("publicKey", "certs/pub-ml-kem-768-bare-seed.pem", "PublicKey")
-	privateKey = flag.String("privateKey", "certs/bare-seed-768.pem", "PrivateKey")
+	privateKey = flag.String("privateKey", "certs/priv-ml-kem-768-bare-seed.pem", "PrivateKey")
 )
 
 const ()
-
-var (
-	mlkem512_OID  = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 4, 1}
-	mlkem768_OID  = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 4, 2}
-	mlkem1024_OID = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 4, 3}
-)
-
-type pkixPrivKey struct {
-	Version    int `asn1:"version:0"`
-	Algorithm  pkix.AlgorithmIdentifier
-	PrivateKey asn1.RawContent
-}
-
-type pkixPubKey struct {
-	Raw       asn1.RawContent
-	Algorithm pkix.AlgorithmIdentifier
-	PublicKey asn1.BitString
-}
 
 func main() {
 	flag.Parse()
@@ -47,48 +28,41 @@ func main() {
 		os.Exit(1)
 	}
 
-	// acquire the ML-kem public key in PEM format
-	pubPEMblock, rest := pem.Decode(pubPEMBytes)
-	if len(rest) != 0 {
-		fmt.Printf("error getting publicKey PEM: %v", err)
-		os.Exit(1)
-	}
-	var pkix pkixPubKey
-	if rest, err := asn1.Unmarshal(pubPEMblock.Bytes, &pkix); err != nil {
-		fmt.Printf("error unmarshaling publicKey PEM to asn1: %v", err)
-		os.Exit(1)
-	} else if len(rest) != 0 {
-		fmt.Printf("error unmarshaling public PEM; rest not null")
+	k, oid, err := pqcwrap.GetEncapsulationKeyFromSubjectPublicKeyInfoPEM(pubPEMBytes)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error parsing public key %v\n", err)
 		os.Exit(1)
 	}
 
+	fmt.Printf("detected OID %s\n", oid)
+
 	var kemSharedSecret []byte
 	var kemCipherText []byte
-	switch pkix.Algorithm.Algorithm.String() {
-	case mlkem768_OID.String():
-		ek, err := mlkem.NewEncapsulationKey768(pkix.PublicKey.Bytes)
+	if oid.Equal(pqcwrap.MLKEM768_OID) {
+		ek, err := mlkem.NewEncapsulationKey768(k)
 		if err != nil {
 			fmt.Printf("error creating encapsulation key %v", err)
 			os.Exit(1)
 		}
 		kemSharedSecret, kemCipherText = ek.Encapsulate()
-	case mlkem1024_OID.String():
-		ek, err := mlkem.NewEncapsulationKey1024(pkix.PublicKey.Bytes)
+	} else if oid.Equal(pqcwrap.MLKEM1024_OID) {
+		ek, err := mlkem.NewEncapsulationKey1024(k)
 		if err != nil {
 			fmt.Printf("error creating encapsulation key %v", err)
 			os.Exit(1)
 		}
 		kemSharedSecret, kemCipherText = ek.Encapsulate()
-	default:
-		fmt.Printf("error unsupported algorithm %s", pkix.Algorithm.Algorithm.String())
+	} else {
+		fmt.Printf("error unsupported algorithm %s", oid)
 		os.Exit(1)
 	}
 
 	fmt.Printf("SharedSecret %s\n", base64.StdEncoding.EncodeToString(kemSharedSecret))
 	fmt.Println()
-	fmt.Printf("kemSharedSecret %s\n", base64.StdEncoding.EncodeToString(kemCipherText))
+	fmt.Println()
+	fmt.Printf("kemCipherText %s\n", base64.StdEncoding.EncodeToString(kemCipherText))
 
-	////  DECRYPT
+	// ////  DECRYPT
 
 	privPEMBytes, err := os.ReadFile(*privateKey)
 	if err != nil {
@@ -96,49 +70,42 @@ func main() {
 		os.Exit(1)
 	}
 
-	privPEMblock, rest := pem.Decode(privPEMBytes)
-	if len(rest) != 0 {
-		fmt.Printf("error getting publicKey PEM: %v", err)
-		os.Exit(1)
-	}
-	var ppkix pkixPrivKey
-	if rest, err := asn1.Unmarshal(privPEMblock.Bytes, &ppkix); err != nil {
-		fmt.Printf("error unmarshaling privateKey PEM to asn1: %v", err)
-		os.Exit(1)
-	} else if len(rest) != 0 {
-		fmt.Printf("error unmarshaling privateKey PEM; rest not null")
+	dk, doid, err := pqcwrap.GetDecapsulationKeyFromPrivateKeyInfoPEM(privPEMBytes)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error parsing private key key %v\n", err)
 		os.Exit(1)
 	}
 
+	var sharedKey []byte
+	if doid.Equal(pqcwrap.MLKEM768_OID) {
+		dk, err := mlkem.NewDecapsulationKey768(dk)
+		if err != nil {
+			fmt.Printf("error creating decapsulation key %v", err)
+			os.Exit(1)
+		}
+		sharedKey, err = dk.Decapsulate(kemCipherText)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error decapsulating%v\n", err)
+			os.Exit(1)
+		}
+
+	} else if doid.Equal(pqcwrap.MLKEM1024_OID) {
+		dk, err := mlkem.NewDecapsulationKey1024(dk)
+		if err != nil {
+			fmt.Printf("error creating decapsulation key %v", err)
+			os.Exit(1)
+		}
+		sharedKey, err = dk.Decapsulate(kemCipherText)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error decapsulating%v\n", err)
+			os.Exit(1)
+		}
+
+	} else {
+		fmt.Printf("error unsupported algorithm %s", doid)
+		os.Exit(1)
+	}
 	fmt.Println()
+	fmt.Printf("Decapsulated SharedSecret %s\n", base64.StdEncoding.EncodeToString(sharedKey))
 
-	switch pkix.Algorithm.Algorithm.String() {
-	case mlkem768_OID.String():
-		dk, err := mlkem.NewDecapsulationKey768(ppkix.PrivateKey)
-		if err != nil {
-			fmt.Printf("error creating encapsulation key %v", err)
-			os.Exit(1)
-		}
-		sharedKey, err := dk.Decapsulate(kemCipherText)
-		if err != nil {
-			fmt.Printf("error decapsulating key %v", err)
-			os.Exit(1)
-		}
-		fmt.Printf("Decapsulated kemSharedSecret %s\n", base64.StdEncoding.EncodeToString(sharedKey))
-	case mlkem1024_OID.String():
-		dk, err := mlkem.NewDecapsulationKey1024(ppkix.PrivateKey)
-		if err != nil {
-			fmt.Printf("error creating decapsulating key %v", err)
-			os.Exit(1)
-		}
-		sharedKey, err := dk.Decapsulate(kemCipherText)
-		if err != nil {
-			fmt.Printf("error decapsulating key %v", err)
-			os.Exit(1)
-		}
-		fmt.Printf("Decapsulated kemSharedSecret %s\n", base64.StdEncoding.EncodeToString(sharedKey))
-	default:
-		fmt.Printf("error unsupported algorithm %s", pkix.Algorithm.Algorithm.String())
-		os.Exit(1)
-	}
 }

@@ -7,17 +7,19 @@ import (
 	"log"
 	"os"
 
-	kms "cloud.google.com/go/kms/apiv1"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/kms"
+
 	wrapping "github.com/hashicorp/go-kms-wrapping/v2"
 	pqcwrap "github.com/salrashid123/go-pqc-wrapping"
-	gcpkms "github.com/salrashid123/go-pqc-wrapping/gcpkms"
+	awskms "github.com/salrashid123/go-pqc-wrapping/awskms"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
 const ()
 
 var (
-	kmsURI        = flag.String("kmsURI", "gcpkms://projects/core-eso/locations/global/keyRings/kem_kr/cryptoKeys/kem_key_1/cryptoKeyVersions/1", "PrivateKey Key on KMS")
+	kmsURI        = flag.String("kmsURI", "awskms://arn:aws:kms:us-east-2:291738886548:key/44bf6a95-1106-42bc-b6d8-fe1fc724c3f7", "PrivateKey Key on KMS")
 	encryptedBlob = flag.String("encryptedBlob", "/tmp/encrypted.json", "Encrypted Blob")
 )
 
@@ -26,15 +28,16 @@ func main() {
 
 	ctx := context.Background()
 
-	client, err := kms.NewKeyManagementClient(ctx)
+	cfg, err := config.LoadDefaultConfig(context.TODO())
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "go-pqc-wrapping: error creating GCP KMS client %v", err)
-		os.Exit(1)
+		log.Fatalf("unable to load SDK config, %v", err)
 	}
-	defer client.Close()
-	kr := &gcpkms.GCPKEM{
-		KMSURI:    *kmsURI,
-		KMSClient: client,
+
+	kmsClient := kms.NewFromConfig(cfg)
+
+	kr, err := awskms.NewKEM(nil, *kmsURI, kmsClient)
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	wrapper := pqcwrap.NewWrapper()
@@ -50,13 +53,15 @@ func main() {
 		log.Fatal(err)
 	}
 
+	aad := []byte("myaad")
+
 	newBlobInfo := &wrapping.BlobInfo{}
 	err = protojson.Unmarshal(b, newBlobInfo)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	plaintext, err := wrapper.Decrypt(ctx, newBlobInfo)
+	plaintext, err := wrapper.Decrypt(ctx, newBlobInfo, wrapping.WithAad(aad))
 	if err != nil {
 		log.Fatal(err)
 	}
