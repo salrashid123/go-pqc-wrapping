@@ -86,6 +86,14 @@ github.com/planetscale/vtprotobuf v0.6.1-0.20240319094008-0393e58bdf10 h1:GFCKgm
 github.com/planetscale/vtprotobuf v0.6.1-0.20240319094008-0393e58bdf10/go.mod h1:t/avpk3KcrXxUnYOhZhMXJlSEyie6gQbtLq5NM3loB8=
 github.com/ryanuber/go-glob v1.0.0 h1:iQh3xXAumdQ+4Ufa5b25cRpC5TYKlno6hsv6Cb3pkBk=
 github.com/ryanuber/go-glob v1.0.0/go.mod h1:807d1WSdnB0XRJzKNil9Om6lcp/3a0v4qIHxIXzX/Yc=
+github.com/salrashid123/go-pqc-wrapping v0.0.75 h1:rW7pTg6NkKL0AQJOKnH6DlOnFTjA3y0MYYJzP+TK8xE=
+github.com/salrashid123/go-pqc-wrapping v0.0.75/go.mod h1:QJnyDv0w5O490JVQInXaYwSY2CDjL0+TjwEfG5sRl6I=
+github.com/salrashid123/go-pqc-wrapping/awskms v0.0.75 h1:iMlEzlK57V4A9gtGfX7HrDWXWh61bURClKm4rG8blaw=
+github.com/salrashid123/go-pqc-wrapping/awskms v0.0.75/go.mod h1:WPKcjCAlJN+kiZvx52/g7EDkZZgKBokq02aZoW7ZIew=
+github.com/salrashid123/go-pqc-wrapping/gcpkms v0.0.75 h1:fp3LxrpeZE9jYEfJH3YU+x8BA1JE4JPDTcqGJ7c3D8A=
+github.com/salrashid123/go-pqc-wrapping/gcpkms v0.0.75/go.mod h1:DEJDOEPtkTHUX42OO9LCkDw5NVCid7ilDpVMMWECCxM=
+github.com/salrashid123/go-pqc-wrapping/kem v0.0.75 h1:q6Z6kgY7FaN2kwuf3Hl1tYYvhi7Zgbfk5Aq3HwUfTpI=
+github.com/salrashid123/go-pqc-wrapping/kem v0.0.75/go.mod h1:cT8qKMel1qp36ByrK9h2eIbSpDUqZKKwDUkUXf9DclA=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 go.opentelemetry.io/auto/sdk v1.2.2 h1:ErNn7NW2t1F9CFBLb9iyPMyLRbcEd07l5m/StCe9AEE=

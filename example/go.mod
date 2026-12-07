@@ -14,12 +14,12 @@ require (
 	google.golang.org/protobuf v1.36.12
 )
 
-replace (
-	github.com/salrashid123/go-pqc-wrapping => ../
-	github.com/salrashid123/go-pqc-wrapping/awskms => ../awskms
-	github.com/salrashid123/go-pqc-wrapping/gcpkms => ../gcpkms
-	github.com/salrashid123/go-pqc-wrapping/kem => ../kem
-)
+// replace (
+// 	github.com/salrashid123/go-pqc-wrapping => ../
+// 	github.com/salrashid123/go-pqc-wrapping/awskms => ../awskms
+// 	github.com/salrashid123/go-pqc-wrapping/gcpkms => ../gcpkms
+// 	github.com/salrashid123/go-pqc-wrapping/kem => ../kem
+// )
 
 require (
 	cloud.google.com/go v0.123.0 // indirect
